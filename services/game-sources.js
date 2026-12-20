@@ -3,7 +3,8 @@
 // Version 18.0
 // ==========================================
 
-const COUNTRY = "US";
+let COUNTRY = "US";
+function setSourceRegion(value) { COUNTRY = MGCOfferInsights.region(value); }
 const LOCALE = "en-US";
 
 // ==========================================
@@ -51,7 +52,7 @@ async function getGamesFromSources(enabledStores = {}) {
                 for (let attempt = 0; attempt < 3; attempt++) {
                     attempts++;
                     try { result = await fn(); lastError = null; break; }
-                    catch (error) { lastError = error; if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 700 * (2 ** attempt))); }
+                    catch (error) { lastError = error; const retryable = error?.status ? [408, 429].includes(error.status) || error.status >= 500 : error instanceof TypeError || error?.name === "AbortError"; if (!retryable) break; if (attempt < 2) await new Promise(resolve => setTimeout(resolve, Math.round(700 * (2 ** attempt) * (0.8 + Math.random() * 0.4)))); }
                 }
                 if (lastError) throw lastError;
                 const cleaned = (Array.isArray(result) ? result : []).filter(game => {
@@ -136,7 +137,7 @@ function buildCrossStoreGroups(games) {
         const duplicate = list.some(x => x.store === game.store && x.url === game.url);
         if (!duplicate) list.push({
             id: game.id, title: game.title, store: game.store, url: game.url,
-            type: game.type, currentPrice: game.currentPrice ?? null,
+            type: game.type, currency: game.currency || "", currentPrice: game.currentPrice ?? null,
             originalPrice: Number.isFinite(Number(game.originalPrice)) ? Number(game.originalPrice) : null,
             currency: game.currency || "", status: game.status || ""
         });
@@ -226,7 +227,7 @@ async function fetchData(url, type = "json") {
         });
 
         if (!response.ok) {
-            throw new Error("HTTP " + response.status);
+            const error = new Error("HTTP " + response.status); error.status = response.status; throw error;
         }
 
         if (type === "text") {
@@ -387,7 +388,7 @@ async function getSteamFreeGames() {
     const url =
         "https://store.steampowered.com/search/results/" +
         "?query=&start=0&count=100&infinite=1" +
-        "&maxprice=free&json=1&cc=us&l=english";
+        "&maxprice=free&json=1&cc=" + COUNTRY.toLowerCase() + "&l=english";
 
     const json = await fetchData(url);
 

@@ -67,3 +67,20 @@ MultiGameClaimer/
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+## Optional notifications and regions
+
+Enable wishlist desktop notifications in Settings. Chrome asks for the optional
+notification permission at that point. Alerts require a saved game with a known
+original price and a zero current price. Alerts are deduplicated locally.
+
+The region setting controls Epic and Steam requests. Other sources retain their
+own catalogs and availability rules. Store Compare shows recorded currencies
+without converting them. Automation includes a preliminary eligibility preview.
+
+## Development and releases
+
+Run `node scripts/validate.js` and `node --test` from the project root using
+Node.js 22 or later. The validation workflow runs on pull requests and pushes
+to main. Publishing a GitHub release builds and attaches an extension ZIP
+after validation succeeds.
