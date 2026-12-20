@@ -360,14 +360,14 @@ async function getEpicGames() {
 
 function firstZeroDiscount(groups) {
 
-    for (const group of groups || []) {
+    for (const group of Array.isArray(groups) ? groups : []) {
 
-        for (const offer of group.promotionalOffers || []) {
+        for (const offer of group?.promotionalOffers || []) {
 
             if (
-                Number(
-                    offer.discountSetting?.discountPercentage
-                ) === 0
+                offer?.discountSetting?.discountPercentage != null &&
+                offer.discountSetting.discountPercentage !== "" &&
+                Number(offer.discountSetting.discountPercentage) === 0
             ) {
                 return offer;
             }
