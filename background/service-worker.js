@@ -1,6 +1,8 @@
+importScripts("../services/offer-insights.js");
 importScripts("../services/claim-rules.js");
 importScripts("../services/indexed-db.js");
 importScripts("../services/game-sources.js");
+const STORE_HOSTS={"Epic Games":["epicgames.com"],"Steam":["steampowered.com","steamcommunity.com"],"GOG":["gog.com"],"itch.io":["itch.io"],"IndieGala":["freebies.indiegala.com","indiegala.com"],"Microsoft Store":["microsoft.com","apps.microsoft.com"],"Fanatical":["fanatical.com"],"Amazon Luna":["amazon.com","luna.amazon.com"],"Ubisoft Store":["ubisoft.com"],"Giveaway feed":["gamerpower.com"]};
 const LOGIN_RULES={
  "Epic Games":{domains:["epicgames.com"],cookieNames:["EPIC_SESSION","EPIC_SESSION_AP"],loginUrl:"https://store.epicgames.com/",requiresLoginGate:true},
  "Steam":{domains:["steampowered.com","steamcommunity.com"],cookieNames:["steamLoginSecure"],loginUrl:"https://store.steampowered.com/login/",requiresLoginGate:true},
@@ -14,6 +16,7 @@ chrome.runtime.onInstalled.addListener(async()=>{const d=await chrome.storage.lo
 chrome.runtime.onStartup.addListener(()=>refreshGames(false).catch(console.error));
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==="refresh-games")refreshGames(false).catch(console.error);if(a.name==="claim-queue")processClaimQueue().catch(console.error)});
 chrome.runtime.onMessage.addListener((m,s,reply)=>{if(!m?.type)return;
+ if(m.type==="PREVIEW_CLAIMS"){previewClaims(m.games||[]).then(reply).catch(e=>reply({error:String(e)}));return true;}
  if(m.type==="REFRESH_GAMES"){refreshGames(false).then(reply).catch(async e=>{await logSystemError("REFRESH_GAMES",e);reply({error:String(e)});});return true;}
  if(m.type==="GET_DIAGNOSTICS"){getDiagnostics().then(reply);return true;}
  if(m.type==="SCAN_DATA_QUALITY"){scanDataQuality().then(reply).catch(e=>reply({ok:false,message:String(e?.message||e)}));return true;}
@@ -53,7 +56,7 @@ async function getLoginStatus(){
 async function saveSettings(s){const old=(await chrome.storage.local.get("settings")).settings||DEFAULTS;const next={...old,...s};next.minRating=Math.max(0,Math.min(10,Number(next.minRating)||0));await chrome.storage.local.set({settings:next});await scheduleRefresh();const refreshed=await refreshGames(false);return {ok:true,settings:next,visibleGames:refreshed.games.length};}
 async function scheduleRefresh(){const s=(await chrome.storage.local.get("settings")).settings||DEFAULTS;const hours=[.5,1,3,6,24,48,168].includes(Number(s.intervalHours))?Number(s.intervalHours):1;chrome.alarms.create("refresh-games",{periodInMinutes:hours*60});}
 function passesRules(g,s){const t=g.type||"free";if(s.skipTypes?.includes(t))return false;const min=Number(s.minRating||0);if(min>0){const rating=Number(g.rating);if(!Number.isFinite(rating)||rating<=0||rating<min)return false;}return true;}
-async function refreshGames(install=false){const d=await chrome.storage.local.get(["games","settings"]),settings={...DEFAULTS,...(d.settings||{})};const result=await getGamesFromSources(settings.enabledStores||{});let games=(result.games||[]).filter(g=>{const t=g.type||"free";if(t==="upcoming"||t==="giveaway-unknown")return false;if(t==="giveaway")return Number(g.originalPrice)>0 || ["Fanatical","Amazon Luna"].includes(g.store);return t==="free";}).filter(g=>passesRules(g,settings));games=await enrichSteamGenres(games);games=await enrichSteamGameMetadata(games);const updatedAt=new Date().toISOString();await recordPriceSnapshots(games);
+async function refreshGames(install=false){const d=await chrome.storage.local.get(["games","settings"]),settings={...DEFAULTS,...(d.settings||{})};setSourceRegion(settings.region);const result=await getGamesFromSources(settings.enabledStores||{});let games=(result.games||[]).filter(g=>{const t=g.type||"free";if(t==="upcoming"||t==="giveaway-unknown")return false;if(t==="giveaway")return Number(g.originalPrice)>0 || ["Fanatical","Amazon Luna"].includes(g.store);return t==="free";}).filter(g=>passesRules(g,settings));games=await enrichSteamGenres(games);games=await enrichSteamGameMetadata(games);const updatedAt=new Date().toISOString();await recordPriceSnapshots(games);
  const previous=(d.games||[]);
  const failedNames=new Set((result.sources||[]).filter(x=>x.ok===false).map(x=>x.name));
  const recovered=previous.filter(old=>failedNames.has(old.sourceName||old.store));
@@ -80,6 +83,7 @@ async function refreshGames(install=false){const d=await chrome.storage.local.ge
  }
  // Keep the last known good catalog for failed sources; disabled sources are intentionally not refreshed.
  await chrome.storage.local.set({games,sources:result.sources||[],sourceHistory,crossStoreGroups:result.crossStoreGroups||[],possibleCrossStoreMatches:result.possibleCrossStoreMatches||[],sourceRegistry:result.sourceRegistry||[],updatedAt});
+ await notifyWishlistOffers(games,settings).catch(e=>logSystemError("WISHLIST_NOTIFICATIONS",e));
  try { await MGCDatabase.putGames(games); await MGCDatabase.putPriceSnapshots(games); } catch (e) { await logSystemError("INDEXEDDB_WRITE",e); }
  for(const state of (result.sources||[])) if(state.ok===false) await logSystemError("SOURCE:"+state.name,state.error||"Unknown source error");
  await appendSystemLog({level:"INFO",scope:"REFRESH",message:`Refresh completed: ${games.length} games; ${(result.sources||[]).filter(x=>x.ok).length} sources online.`,at:updatedAt});
@@ -216,8 +220,8 @@ async function claimGame(m){
  const game=m.game||{}; const url=validateUrl(m.url||game.url);if(!url)return {ok:false,status:"FAILED",message:"Unsupported URL"};
  const store=String(m.store||game.store||"");
  const host=new URL(url).hostname.toLowerCase();
- const storeHosts={"Epic Games":["epicgames.com"],"Steam":["steampowered.com","steamcommunity.com"],"GOG":["gog.com"],"itch.io":["itch.io"],"IndieGala":["freebies.indiegala.com","indiegala.com"],"Microsoft Store":["microsoft.com","apps.microsoft.com"],"Fanatical":["fanatical.com"],"Amazon Luna":["amazon.com","luna.amazon.com"],"Ubisoft Store":["ubisoft.com"],"Giveaway feed":["gamerpower.com"]};
- if(!MGCClaimRules.matchesStore(url,storeHosts[store]))return recordFailure(game,store,url,"STORE_URL_MISMATCH","The game URL does not match the selected store. Open the listing manually and verify its destination.");
+
+ if(!MGCClaimRules.matchesStore(url,STORE_HOSTS[store]))return recordFailure(game,store,url,"STORE_URL_MISMATCH","The game URL does not match the selected store. Open the listing manually and verify its destination.");
  const previousAttempts=(await chrome.storage.local.get("claimAttempts")).claimAttempts||[];
  const prior=previousAttempts.find(a=>a.id===(game.id||url)&&a.status==="RUNNING"&&Date.now()-new Date(a.startedAt||a.updatedAt||0).getTime()<120000);
  if(prior)return {ok:false,status:"ALREADY_IN_PROGRESS",message:"A claim attempt for this game is already running.",attemptId:prior.attemptId};
@@ -234,7 +238,7 @@ async function claimGame(m){
  const tab=await chrome.tabs.create({url,active:false});
  const attempt={...game,id:game.id||url,attemptId:(globalThis.crypto?.randomUUID?.()||String(Date.now())+Math.random()),store,url,status:"RUNNING",message:"Opening store page and checking for a safe claim action…",smart,startedAt:new Date().toISOString(),tabId:tab.id};await saveAttempt(attempt);
  let finished=false;const finish=async(status,message)=>{if(finished)return;finished=true;await saveAttempt({...attempt,status,message,diagnostic:{store,stage:"store-page",code:status,at:new Date().toISOString()},finishedAt:new Date().toISOString()});if(status==="OWNED_CONFIRMED")await markClaimed({...attempt,claimStatus:"Store page ownership indicator detected"});await updateQueueLog(attempt.id,status,message);};
- const listener=(tabId,info)=>{if(tabId!==tab.id||info.status!=="complete"||finished)return;chrome.tabs.onUpdated.removeListener(listener);setTimeout(async()=>{try{const current=await chrome.tabs.get(tab.id);if(!MGCClaimRules.matchesStore(current.url,storeHosts[store])){await finish("NEEDS_MANUAL","The page redirected outside the selected store. No claim action was taken.");return;}const latestSettings=(await chrome.storage.local.get("settings")).settings||DEFAULTS;const blocked=MGCClaimRules.check(game,latestSettings);if(blocked){await finish(blocked.status,blocked.message);return;}const results=await chrome.scripting.executeScript({target:{tabId:tab.id},files:["background/claim-runner.js"]});const result=results?.[0]?.result||{status:"UNKNOWN",message:"No result returned by the store page."};await finish(result.status||"UNKNOWN",result.message||"No details returned.");}catch(e){await finish("UNKNOWN","Could not inspect the store page: "+String(e));}},1800);};chrome.tabs.onUpdated.addListener(listener);
+ const listener=(tabId,info)=>{if(tabId!==tab.id||info.status!=="complete"||finished)return;chrome.tabs.onUpdated.removeListener(listener);setTimeout(async()=>{try{const current=await chrome.tabs.get(tab.id);if(!MGCClaimRules.matchesStore(current.url,STORE_HOSTS[store])){await finish("NEEDS_MANUAL","The page redirected outside the selected store. No claim action was taken.");return;}const latestSettings=(await chrome.storage.local.get("settings")).settings||DEFAULTS;const blocked=MGCClaimRules.check(game,latestSettings);if(blocked){await finish(blocked.status,blocked.message);return;}const results=await chrome.scripting.executeScript({target:{tabId:tab.id},files:["background/claim-runner.js"]});const result=results?.[0]?.result||{status:"UNKNOWN",message:"No result returned by the store page."};await finish(result.status||"UNKNOWN",result.message||"No details returned.");}catch(e){await finish("UNKNOWN","Could not inspect the store page: "+String(e));}},1800);};chrome.tabs.onUpdated.addListener(listener);
  setTimeout(()=>{chrome.tabs.onUpdated.removeListener(listener);finish("UNKNOWN","Timed out waiting for the store page. Check the store tab manually.");},45000);
  return {ok:true,status:"RUNNING",message:"Claim attempt started. Check Claim History for its result; ownership is not assumed.",smart,tabId:tab.id};
 }
@@ -299,4 +303,45 @@ async function recordPriceSnapshots(games){
  }
  const entries=Object.entries(history).sort((a,b)=>(b[1]?.at(-1)?.at||"").localeCompare(a[1]?.at(-1)?.at||""));
  await chrome.storage.local.set({priceHistory:Object.fromEntries(entries.slice(0,500))});
+}
+
+async function notifyWishlistOffers(games,settings) {
+ if(!settings.wishlistNotifications || !(await chrome.permissions.contains({permissions:["notifications"]}))) return;
+ const d=await chrome.storage.local.get(["favorites","notifiedWishlistOffers"]);
+ const previous=d.notifiedWishlistOffers||{};
+ const result=MGCOfferInsights.newOffers(games,d.favorites,previous);
+ const next={...previous};
+ for(const game of result.offers) {
+  try {
+   await chrome.notifications.create("wishlist:"+game.id,{type:"basic",iconUrl:"assets/icon128.png",title:"Wishlist game on giveaway",message:game.title+" · "+game.store});
+   next[String(game.id)+"|"+String(game.endDate||"")]=Date.now();
+  } catch(e) { console.warn("Wishlist notification failed",e); }
+ }
+ const trimmed=Object.fromEntries(Object.entries(next).sort((a,b)=>b[1]-a[1]).slice(0,1000));
+ await chrome.storage.local.set({notifiedWishlistOffers:trimmed});
+}
+function handleWishlistClick(id){return openWishlistNotification(id).catch(console.warn);}
+async function openWishlistNotification(id){
+ if(!id.startsWith("wishlist:")) return;
+ const d=await chrome.storage.local.get("games");
+ const game=(d.games||[]).find(g=>String(g.id)===id.slice(9));
+ const url=validateUrl(game?.url);
+ if(url) await chrome.tabs.create({url});
+ await chrome.notifications.clear(id);
+}
+function registerNotificationClicks(){if(chrome.notifications?.onClicked&&!chrome.notifications.onClicked.hasListener(handleWishlistClick))chrome.notifications.onClicked.addListener(handleWishlistClick);}
+registerNotificationClicks();
+chrome.permissions.onAdded.addListener(registerNotificationClicks);
+async function previewClaims(games) {
+ const d=await chrome.storage.local.get(["settings","claimedGames"]);
+ const settings={...DEFAULTS,...(d.settings||{})};
+ const owned=new Set((d.claimedGames||[]).map(g=>g.id));
+ return games.map(game=>{
+  let reason=MGCClaimRules.check(game,settings)?.message;
+  if(!reason && (!game?.id || !validateUrl(game.url))) reason="Invalid game or unsupported URL.";
+  if(!reason && !MGCClaimRules.matchesStore(game.url,STORE_HOSTS[game.store])) reason="Store and URL do not match.";
+  if(!reason && owned.has(game.id)) reason="Already marked as claimed.";
+  if(!reason && settings.enabledStores?.[game.store]===false) reason="Store disabled.";
+  return {id:game?.id,title:game?.title||"Unknown",eligible:!reason,reason:reason||"Preliminary checks passed; store session and page checks still apply."};
+ });
 }

@@ -1,0 +1,24 @@
+name: Package extension release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/validate.js
+      - run: node --test
+      - name: Package extension
+        run: git archive --format=zip --output=multigame-claimer.zip HEAD manifest.json assets background services popup dashboard claimed options
+      - name: Attach ZIP to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" multigame-claimer.zip --clobber

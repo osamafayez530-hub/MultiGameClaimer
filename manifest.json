@@ -17,7 +17,6 @@
     "https://*.steampowered.com/*",
     "https://embed.gog.com/*",
     "https://itch.io/*",
-    "https://open.er-api.com/*",
     "https://store-site-backend-static.ak.epicgames.com/*",
     "https://store.steampowered.com/*",
     "https://www.gamerpower.com/*",
@@ -46,5 +45,8 @@
     "16": "assets/icon16.png",
     "48": "assets/icon48.png",
     "128": "assets/icon128.png"
-  }
+  },
+  "optional_permissions": [
+    "notifications"
+  ]
 }
