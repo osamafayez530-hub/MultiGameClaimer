@@ -1,3 +1,4 @@
+importScripts("../services/claim-rules.js");
 importScripts("../services/indexed-db.js");
 importScripts("../services/game-sources.js");
 const LOGIN_RULES={
@@ -216,24 +217,24 @@ async function claimGame(m){
  const store=String(m.store||game.store||"");
  const host=new URL(url).hostname.toLowerCase();
  const storeHosts={"Epic Games":["epicgames.com"],"Steam":["steampowered.com","steamcommunity.com"],"GOG":["gog.com"],"itch.io":["itch.io"],"IndieGala":["freebies.indiegala.com","indiegala.com"],"Microsoft Store":["microsoft.com","apps.microsoft.com"],"Fanatical":["fanatical.com"],"Amazon Luna":["amazon.com","luna.amazon.com"],"Ubisoft Store":["ubisoft.com"],"Giveaway feed":["gamerpower.com"]};
- if(storeHosts[store]&&!storeHosts[store].some(h=>host===h||host.endsWith("."+h)))return recordFailure(game,store,url,"STORE_URL_MISMATCH","The game URL does not match the selected store. Open the listing manually and verify its destination.");
+ if(!MGCClaimRules.matchesStore(url,storeHosts[store]))return recordFailure(game,store,url,"STORE_URL_MISMATCH","The game URL does not match the selected store. Open the listing manually and verify its destination.");
  const previousAttempts=(await chrome.storage.local.get("claimAttempts")).claimAttempts||[];
  const prior=previousAttempts.find(a=>a.id===(game.id||url)&&a.status==="RUNNING"&&Date.now()-new Date(a.startedAt||a.updatedAt||0).getTime()<120000);
  if(prior)return {ok:false,status:"ALREADY_IN_PROGRESS",message:"A claim attempt for this game is already running.",attemptId:prior.attemptId};
  if(previousAttempts.some(a=>a.id===(game.id||url)&&a.status==="OWNED_CONFIRMED"))return {ok:false,status:"OWNED_CONFIRMED",message:"Ownership was already confirmed for this game. No new claim attempt was started."};
  const settings=(await chrome.storage.local.get("settings")).settings||DEFAULTS;
- if(settings.claimOnly100&&(game.type||"")!=="giveaway")return recordFailure(game,store,url,"RULE_SKIPPED","Claim rules allow temporary 100% OFF offers only.");
- if(Number(settings.claimMinRating)>0&&(!(Number(game.rating)>0)||Number(game.rating)<Number(settings.claimMinRating)))return recordFailure(game,store,url,"RULE_SKIPPED","Game does not meet the minimum claim rating rule.");
+ const ruleFailure=MGCClaimRules.check(game,settings);
+ if(ruleFailure)return recordFailure(game,store,url,ruleFailure.status,ruleFailure.message);
  if(STORE_NAMES.includes(store) && settings.enabledStores?.[store]===false) return recordFailure(game,store,url,"STORE_DISABLED","Claims for this store are disabled in Settings.");
  const login=await getLoginStatus();
  if(LOGIN_RULES[store]?.requiresLoginGate&&!login[store]?.loggedIn){await saveAttempt({...game,id:game.id||url,store,url,attemptId:"login-"+(game.id||url)+"-"+Date.now(),status:"LOGIN_REQUIRED",message:"Sign in to this store, then retry.",updatedAt:new Date().toISOString()});return {ok:false,status:"LOGIN_REQUIRED",message:"Sign in to "+store+" first."};}
- if(settings.listOnly)return recordFailure(game,store,url,"LIST_ONLY","List only mode is enabled; claiming is disabled.");
+ 
  if(["IndieGala","Microsoft Store","Fanatical","Amazon Luna","Ubisoft Store"].includes(store)){const tab=await chrome.tabs.create({url,active:true});const manual={...game,id:game.id||url,store,url,attemptId:"manual-"+(game.id||url)+"-"+Date.now(),status:"NEEDS_MANUAL",message:"Store page opened. Review the offer and complete any eligible steps manually; no buttons were clicked and ownership is not assumed.",diagnostic:{store,stage:"manual-handoff",code:"MANUAL_ONLY",at:new Date().toISOString()},tabId:tab.id,updatedAt:new Date().toISOString()};await saveAttempt(manual);return {ok:true,status:"NEEDS_MANUAL",message:manual.message,tabId:tab.id};}
  const smart={store,session:LOGIN_RULES[store]?"READY":"NOT_CHECKED",offer:(game.type||"")==="free"?"PERMANENT_FREE":(game.type||"")==="giveaway"?"TEMPORARY_FREE":"CHECK_STORE_PAGE",automation:"BEST_EFFORT",finalConfirmation:"MAY_BE_REQUIRED"};
  const tab=await chrome.tabs.create({url,active:false});
  const attempt={...game,id:game.id||url,attemptId:(globalThis.crypto?.randomUUID?.()||String(Date.now())+Math.random()),store,url,status:"RUNNING",message:"Opening store page and checking for a safe claim action…",smart,startedAt:new Date().toISOString(),tabId:tab.id};await saveAttempt(attempt);
  let finished=false;const finish=async(status,message)=>{if(finished)return;finished=true;await saveAttempt({...attempt,status,message,diagnostic:{store,stage:"store-page",code:status,at:new Date().toISOString()},finishedAt:new Date().toISOString()});if(status==="OWNED_CONFIRMED")await markClaimed({...attempt,claimStatus:"Store page ownership indicator detected"});await updateQueueLog(attempt.id,status,message);};
- const listener=(tabId,info)=>{if(tabId!==tab.id||info.status!=="complete"||finished)return;chrome.tabs.onUpdated.removeListener(listener);setTimeout(async()=>{try{const results=await chrome.scripting.executeScript({target:{tabId:tab.id},files:["background/claim-runner.js"]});const result=results?.[0]?.result||{status:"UNKNOWN",message:"No result returned by the store page."};await finish(result.status||"UNKNOWN",result.message||"No details returned.");}catch(e){await finish("UNKNOWN","Could not inspect the store page: "+String(e));}},1800);};chrome.tabs.onUpdated.addListener(listener);
+ const listener=(tabId,info)=>{if(tabId!==tab.id||info.status!=="complete"||finished)return;chrome.tabs.onUpdated.removeListener(listener);setTimeout(async()=>{try{const current=await chrome.tabs.get(tab.id);if(!MGCClaimRules.matchesStore(current.url,storeHosts[store])){await finish("NEEDS_MANUAL","The page redirected outside the selected store. No claim action was taken.");return;}const latestSettings=(await chrome.storage.local.get("settings")).settings||DEFAULTS;const blocked=MGCClaimRules.check(game,latestSettings);if(blocked){await finish(blocked.status,blocked.message);return;}const results=await chrome.scripting.executeScript({target:{tabId:tab.id},files:["background/claim-runner.js"]});const result=results?.[0]?.result||{status:"UNKNOWN",message:"No result returned by the store page."};await finish(result.status||"UNKNOWN",result.message||"No details returned.");}catch(e){await finish("UNKNOWN","Could not inspect the store page: "+String(e));}},1800);};chrome.tabs.onUpdated.addListener(listener);
  setTimeout(()=>{chrome.tabs.onUpdated.removeListener(listener);finish("UNKNOWN","Timed out waiting for the store page. Check the store tab manually.");},45000);
  return {ok:true,status:"RUNNING",message:"Claim attempt started. Check Claim History for its result; ownership is not assumed.",smart,tabId:tab.id};
 }
