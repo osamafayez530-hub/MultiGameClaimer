@@ -60,4 +60,4 @@ This project is not affiliated with or endorsed by any of the stores listed. Sto
 
 ## License
 
-Add a license of your choice (for example MIT) by creating a `LICENSE` file.
+This project is licensed under the [MIT License](LICENSE).
