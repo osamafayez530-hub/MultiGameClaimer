@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+
+# Logs and env
+*.log
+.env
+.env.*
+
+# Build / packaging output
+dist/
+*.zip
+*.crx
+*.pem

@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "MultiGame Claimer",
+  "version": "1.0.0",
+  "description": "Game Search & Claim Extension.",
+  "permissions": [
+    "alarms",
+    "storage",
+    "cookies",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.epicgames.com/*",
+    "https://*.gog.com/*",
+    "https://*.itch.io/*",
+    "https://*.steamcommunity.com/*",
+    "https://*.steampowered.com/*",
+    "https://embed.gog.com/*",
+    "https://itch.io/*",
+    "https://open.er-api.com/*",
+    "https://store-site-backend-static.ak.epicgames.com/*",
+    "https://store.steampowered.com/*",
+    "https://www.gamerpower.com/*",
+    "https://freebies.indiegala.com/*",
+    "https://*.indiegala.com/*",
+    "https://www.microsoft.com/*",
+    "https://apps.microsoft.com/*",
+    "https://www.fanatical.com/*",
+    "https://support.fanatical.com/*",
+    "https://luna.amazon.com/*",
+    "https://*.amazon.com/*",
+    "https://store.ubisoft.com/*"
+  ],
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "MultiGame Claimer",
+    "default_icon": {
+      "16": "assets/icon16.png",
+      "48": "assets/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "icons": {
+    "16": "assets/icon16.png",
+    "48": "assets/icon48.png",
+    "128": "assets/icon128.png"
+  }
+}
