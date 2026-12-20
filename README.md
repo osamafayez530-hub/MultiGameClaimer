@@ -56,8 +56,14 @@ MultiGameClaimer/
 
 ## Disclaimer
 
-This project is not affiliated with or endorsed by any of the stores listed. Store pages change often, so claiming may break without notice. Use it at your own risk and follow each store's terms of service.
+**Please read before using.**
 
+- **Not affiliated:** This project is an independent, open-source tool. It is not affiliated with, endorsed by, or sponsored by Epic Games, Valve (Steam), GOG, itch.io, IndieGala, Microsoft, Fanatical, Amazon, Ubisoft, or any other store. All trademarks and logos belong to their respective owners.
+- **Account risk:** Stores may restrict or prohibit automated access in their terms of service, and these terms can change at any time. Using this extension, especially its automatic claiming, may violate a store's terms and could lead to warnings, restrictions, or suspension of your account. You are responsible for reading and following the terms of every store you use. If you're unsure, use the **List only, don't claim** mode, or avoid using the extension on accounts that matter to you.
+- **No guarantees:** Store pages change often, so features may stop working without notice. The software is provided "as is", without warranty of any kind (see the [LICENSE](LICENSE)).
+- **Only legitimate offers:** The extension is meant only to find and claim offers that stores give away for free. It doesn't bypass payments, DRM, or CAPTCHAs, and it must not be used for that.
+- **Privacy:** The extension runs in your browser and stores its data locally. It doesn't send your data to any server of its own. It uses your existing logged-in sessions with the stores, and it never asks for your passwords.
+- **Use at your own risk:** The author is not responsible for any loss, damage, or account action resulting from the use of this software.
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
