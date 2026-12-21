@@ -1,3 +1,4 @@
+// MultiGame Claimer 1.1.2
 importScripts("../services/offer-insights.js");
 importScripts("../services/claim-rules.js");
 importScripts("../services/indexed-db.js");
@@ -56,7 +57,12 @@ async function getLoginStatus(){
 async function saveSettings(s){const old=(await chrome.storage.local.get("settings")).settings||DEFAULTS;const next={...old,...s};next.minRating=Math.max(0,Math.min(10,Number(next.minRating)||0));await chrome.storage.local.set({settings:next});await scheduleRefresh();const refreshed=await refreshGames(false);return {ok:true,settings:next,visibleGames:refreshed.games.length};}
 async function scheduleRefresh(){const s=(await chrome.storage.local.get("settings")).settings||DEFAULTS;const hours=[.5,1,3,6,24,48,168].includes(Number(s.intervalHours))?Number(s.intervalHours):1;chrome.alarms.create("refresh-games",{periodInMinutes:hours*60});}
 function passesRules(g,s){const t=g.type||"free";if(s.skipTypes?.includes(t))return false;const min=Number(s.minRating||0);if(min>0){const rating=Number(g.rating);if(!Number.isFinite(rating)||rating<=0||rating<min)return false;}return true;}
-async function refreshGames(install=false){const d=await chrome.storage.local.get(["games","settings"]),settings={...DEFAULTS,...(d.settings||{})};setSourceRegion(settings.region);const result=await getGamesFromSources(settings.enabledStores||{});let games=(result.games||[]).filter(g=>{const t=g.type||"free";if(t==="upcoming"||t==="giveaway-unknown")return false;if(t==="giveaway")return Number(g.originalPrice)>0 || ["Fanatical","Amazon Luna"].includes(g.store);return t==="free";}).filter(g=>passesRules(g,settings));games=await enrichSteamGenres(games);games=await enrichSteamGameMetadata(games);const updatedAt=new Date().toISOString();await recordPriceSnapshots(games);
+let refreshInFlight = null;
+function refreshGames(install=false) {
+ if (!refreshInFlight) refreshInFlight = performGamesRefresh(install).finally(() => { refreshInFlight = null; });
+ return refreshInFlight;
+}
+async function performGamesRefresh(install=false){const d=await chrome.storage.local.get(["games","settings"]),settings={...DEFAULTS,...(d.settings||{})};setSourceRegion(settings.region);const result=await getGamesFromSources(settings.enabledStores||{});let games=(result.games||[]).filter(g=>{const t=g.type||"free";if(t==="upcoming"||t==="giveaway-unknown")return false;if(t==="giveaway")return Number(g.originalPrice)>0 || ["Fanatical","Amazon Luna"].includes(g.store);return t==="free";}).filter(g=>passesRules(g,settings));games=await enrichSteamGenres(games);games=await enrichSteamGameMetadata(games);const updatedAt=new Date().toISOString();await recordPriceSnapshots(games);
  const previous=(d.games||[]);
  const failedNames=new Set((result.sources||[]).filter(x=>x.ok===false).map(x=>x.name));
  const recovered=previous.filter(old=>failedNames.has(old.sourceName||old.store));
@@ -85,7 +91,7 @@ async function refreshGames(install=false){const d=await chrome.storage.local.ge
  await chrome.storage.local.set({games,sources:result.sources||[],sourceHistory,crossStoreGroups:result.crossStoreGroups||[],possibleCrossStoreMatches:result.possibleCrossStoreMatches||[],sourceRegistry:result.sourceRegistry||[],updatedAt});
  await notifyWishlistOffers(games,settings).catch(e=>logSystemError("WISHLIST_NOTIFICATIONS",e));
  try { await MGCDatabase.putGames(games); await MGCDatabase.putPriceSnapshots(games); } catch (e) { await logSystemError("INDEXEDDB_WRITE",e); }
- for(const state of (result.sources||[])) if(state.ok===false) await logSystemError("SOURCE:"+state.name,state.error||"Unknown source error");
+ for(const state of (result.sources||[])) if(state.ok===false) { if(state.name==="itch.io" && /^HTTP 429/.test(state.error||"")) await appendSystemLog({level:"WARN",scope:"SOURCE:itch.io",message:state.error,at:new Date().toISOString()}); else await logSystemError("SOURCE:"+state.name,state.error||"Unknown source error"); }
  await appendSystemLog({level:"INFO",scope:"REFRESH",message:`Refresh completed: ${games.length} games; ${(result.sources||[]).filter(x=>x.ok).length} sources online.`,at:updatedAt});
  return {games,sources:result.sources||[],crossStoreGroups:result.crossStoreGroups||[],possibleCrossStoreMatches:result.possibleCrossStoreMatches||[],updatedAt};}
 const STEAM_GENRE_MAP={

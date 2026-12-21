@@ -1,6 +1,7 @@
+// MultiGame Claimer 1.1.2
 // ==========================================
 // MultiGame Claimer - Game Sources
-// Version 18.0
+// Version 1.1.2
 // ==========================================
 
 let COUNTRY = "US";
@@ -52,7 +53,7 @@ async function getGamesFromSources(enabledStores = {}) {
                 for (let attempt = 0; attempt < 3; attempt++) {
                     attempts++;
                     try { result = await fn(); lastError = null; break; }
-                    catch (error) { lastError = error; const retryable = error?.status ? [408, 429].includes(error.status) || error.status >= 500 : error instanceof TypeError || error?.name === "AbortError"; if (!retryable) break; if (attempt < 2) await new Promise(resolve => setTimeout(resolve, Math.round(700 * (2 ** attempt) * (0.8 + Math.random() * 0.4)))); }
+                    catch (error) { lastError = error; const retryable = !(name === "itch.io" && error?.status === 429) && (error?.status ? [408, 429].includes(error.status) || error.status >= 500 : error instanceof TypeError || error?.name === "AbortError"); if (!retryable) break; if (attempt < 2) await new Promise(resolve => setTimeout(resolve, Math.round(700 * (2 ** attempt) * (0.8 + Math.random() * 0.4)))); }
                 }
                 if (lastError) throw lastError;
                 const cleaned = (Array.isArray(result) ? result : []).filter(game => {
@@ -63,7 +64,7 @@ async function getGamesFromSources(enabledStores = {}) {
 
             } catch (error) {
 
-                console.error(name + " error:", error);
+                if (!(name === "itch.io" && error?.status === 429)) console.error(name + " error:", error);
 
                 return {
                     name,
@@ -227,7 +228,15 @@ async function fetchData(url, type = "json") {
         });
 
         if (!response.ok) {
-            const error = new Error("HTTP " + response.status); error.status = response.status; throw error;
+            const error = new Error("HTTP " + response.status);
+            error.status = response.status;
+            const header = response.headers.get("Retry-After");
+            if (header) {
+                const seconds = Number(header);
+                const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+                if (Number.isFinite(ms)) error.retryAfterMs = Math.max(0, ms);
+            }
+            throw error;
         }
 
         if (type === "text") {
@@ -622,7 +631,54 @@ async function getGogFreeGames() {
 // ITCH.IO
 // ==========================================
 
-async function getItchFreeGames() {
+const ITCH_CACHE_KEY = "mgc_itch_feed_v1";
+const ITCH_CACHE_MS = 45 * 60 * 1000;
+let itchMemory = null;
+let itchInFlight = null;
+async function readItchCache() {
+    if (itchMemory) return itchMemory;
+    try {
+        if (globalThis.chrome?.storage?.local) {
+            const data = await chrome.storage.local.get(ITCH_CACHE_KEY);
+            return data[ITCH_CACHE_KEY] || {};
+        }
+    } catch {}
+    return {};
+}
+async function writeItchCache(value) {
+    itchMemory = value;
+    try {
+        if (globalThis.chrome?.storage?.local) await chrome.storage.local.set({ [ITCH_CACHE_KEY]: value });
+    } catch {}
+}
+function getItchFreeGames() {
+    if (!itchInFlight) itchInFlight = loadItchFreeGames().finally(() => { itchInFlight = null; });
+    return itchInFlight;
+}
+async function loadItchFreeGames() {
+    const cache = await readItchCache();
+    const now = Date.now();
+    if (Array.isArray(cache.games) && (now < (cache.nextAllowedAt || 0) || now - (cache.fetchedAt || 0) < ITCH_CACHE_MS)) return cache.games;
+    if (now < (cache.nextAllowedAt || 0)) {
+        const error = new Error("HTTP 429 (itch.io cooldown)");
+        error.status = 429;
+        throw error;
+    }
+    try {
+        const games = await fetchItchFreeGames();
+        await writeItchCache({ games, fetchedAt: Date.now(), nextAllowedAt: 0 });
+        return games;
+    } catch (error) {
+        if (error?.status === 429) {
+            const wait = Math.max(60 * 60 * 1000, error.retryAfterMs || 0);
+            await writeItchCache({ ...cache, nextAllowedAt: Date.now() + wait });
+            if (Array.isArray(cache.games)) return cache.games;
+        }
+        throw error;
+    }
+}
+
+async function fetchItchFreeGames() {
 
     const xml = await fetchData(
         "https://itch.io/games/price-free.xml",
